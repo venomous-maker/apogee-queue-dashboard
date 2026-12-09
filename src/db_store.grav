@@ -3,7 +3,7 @@
 // event is one transaction: the record merged and saved, and every count an
 // upsert. Tables are made by createTables(); their names start with `prefix`.
 import "std"
-import "grav-db"
+import { Connection, Pool, ResultSet, Row } from "grav-db"
 import "migration.grav"
 import "metrics.grav"
 use db.*

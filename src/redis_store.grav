@@ -4,7 +4,7 @@
 // are pipelined. Keys start with the prefix (not for Redis Cluster: the
 // script's keys are made inside it).
 import "std"
-import "grav-redis"
+import { RedisConnection, RedisError, RedisPipeline } from "grav-redis"
 import "metrics.grav"
 use redis.*
 
@@ -188,14 +188,14 @@ return 1
             self.lock.lock();
             self.redis.sRem(self.k("monitored"), [tag] as Array<any>);
             let ids = self.redis.lRange(self.k("tag:" + tag), 0, -1);
-            if (ids.size() > 0) { self.redis.hDel(self.k("tagjobs"), ids); }
+            if (!ids.isEmpty()) { self.redis.hDel(self.k("tagjobs"), ids); }
             self.redis.del([self.k("tag:" + tag), self.k("tagset:" + tag)] as Array<string>);
             self.lock.unlock();
         }
         fn clear() {
             self.lock.lock();
             let ks = self.redis.keys(self.prefix + "*");
-            if (ks.size() > 0) { self.redis.del(ks); }
+            if (!ks.isEmpty()) { self.redis.del(ks); }
             self.lock.unlock();
         }
 
@@ -203,7 +203,7 @@ return 1
         // HMGET of `ids` from hash `name`, as records (missing ones left out).
         private fn records(name: string, ids: Array<string>) -> Array<JobRecord> {
             let out = new Array<JobRecord>();
-            if (ids.size() == 0) { return out; }
+            if (ids.isEmpty()) { return out; }
             let args = new Array<any>();
             args.push(self.k(name));
             for (i in ids) { args.push(i); }

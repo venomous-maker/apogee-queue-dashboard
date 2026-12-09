@@ -1,8 +1,8 @@
 // migration.grav — the queue dashboard's tables (prefix queue_dashboard_), as a
 // migration for `migrate`; DatabaseDashboardStore.createTables() makes the same.
 import "std"
-import "grav-db"
-import "grav-orbit"
+import { Connection } from "grav-db"
+import { Blueprint, DB, Migration, Schema } from "grav-orbit"
 use db.*
 use orbit.*
 

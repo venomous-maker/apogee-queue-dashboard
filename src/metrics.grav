@@ -70,7 +70,7 @@ namespace apogee {
             if (e.queue != "") { self.queue = e.queue; }
             if (e.payload != "") { self.payload = e.payload; }
             if (e.batchId != "") { self.batchId = e.batchId; }
-            if (e.tags.size() > 0) { self.tags = e.tags; }
+            if (!e.tags.isEmpty()) { self.tags = e.tags; }
             if (e.queuedAt > 0 && self.queuedAt == 0) { self.queuedAt = e.queuedAt; }
             switch (e.kind) {
                 case "queued": {

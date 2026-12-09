@@ -3,12 +3,12 @@
 // failures and batches at /queue-dashboard, kept in the database (its tables:
 // CreateQueueDashboardTables), Redis or memory.
 import "std"
-import "apogee-config"
-import "apogee-package"
-import "apogee-events"
-import "apogee-routing"
-import "apogee-queue"
-import "grav-redis"
+import { Config, Env } from "apogee-config"
+import { ApogeePackage, PackageContext } from "apogee-package"
+import { Events } from "apogee-events"
+import { Router } from "apogee-routing"
+import { QueueManager } from "apogee-queue"
+import { RedisConnection } from "grav-redis"
 import "dashboard.grav"
 import "db_store.grav"
 import "redis_store.grav"
