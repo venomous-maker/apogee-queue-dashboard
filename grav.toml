@@ -4,7 +4,7 @@ grav = ">=1.15.0"
 paths = ["src"]
 
 [dependencies]
-apogee-package = "github.com/venomous-maker/apogee-package@v0.1.3"
+apogee-package = "github.com/venomous-maker/apogee-package@v0.1.4"
 apogee-config = "github.com/venomous-maker/apogee-config@v0.2.1"
 grav-orbit = "github.com/venomous-maker/grav-orbit@v0.3.2"
 apogee-container = "github.com/venomous-maker/apogee-container@v0.2.1"
