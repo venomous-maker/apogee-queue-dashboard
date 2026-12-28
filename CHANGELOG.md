@@ -6,6 +6,8 @@ compiler versions it builds with.
 
 ## Unreleased
 
+- Needs grav 1.24.0 or later, and the new releases of the packages it depends on.
+
 - **Fixed: one failed Redis command stopped the Redis store for good.** The
   store's lock was not released when Redis answered with an error or the
   connection broke, so the next job event waited for ever, and with it the worker
