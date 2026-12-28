@@ -3,9 +3,10 @@
 // same way by the memory, Redis and database (SQLite) stores; the page and its
 // JSON API answer through apogee-testing's client: job detail, tag search and
 // monitored tags, failed jobs retried and forgotten, batches, pausing workers;
-// alerts on long waits; silenced jobs; and the gate. The Redis store's test
-// needs a server (REDIS_URL, default redis://127.0.0.1:6379/9).
+// alerts on long waits; silenced jobs; and the gate. The Redis store's tests
+// start a redis-server of their own (it must be on PATH), or use REDIS_URL's.
 import "std"
+import "std/net"
 import "apogee-container"
 import "apogee-events"
 import "apogee-http"
@@ -137,8 +138,62 @@ test "the database store (SQLite)" {
     new File(file).delete()
 }
 
-test "the Redis store, shared between connections" {
-    let url = env("REDIS_URL") == "" ? "redis://127.0.0.1:6379/9" : env("REDIS_URL")
+// The redis-server the tests run against: REDIS_URL's, or one of its own.
+class RedisServer {
+    public url: string = env("REDIS_URL")
+    private child: Child = null
+    private dir: string = ""
+    constructor() {
+        if (self.url != "") { return }
+        self.dir = Path.combine(Dir.temp(), "apogee-queue-dashboard-redis-${OS.pid()}")
+        Dir.create(self.dir)
+        let port = Net.freePort()
+        self.child = new Command("redis-server").args(["--port", "${port}", "--bind", "127.0.0.1", "--save", "", "--appendonly", "no",
+            "--dir", self.dir, "--logfile", "log"]).spawn()
+        let until = Time.monotonicMs() + 10000
+        while (!Net.isReachable("127.0.0.1", port, 200)) {
+            if (Time.monotonicMs() > until) { self.stop(); throw new StateError("redis-server did not start on ${port}") }
+            Time.sleepMs(20)
+        }
+        self.url = "redis://127.0.0.1:${port}/9"
+    }
+    fn stop() {
+        if (self.child == null) { return }
+        self.child.kill()
+        self.child.wait()
+        self.child = null
+        Dir.removeAll(self.dir)
+    }
+    // Runs `f` with a server's URL, and stops the server however `f` ends.
+    static fn with(f: fn(string)) {
+        let server = new RedisServer()
+        try { f(server.url) } finally { server.stop() }
+    }
+}
+
+fn storeAfterFailure(url: string) {
+    let redis = RedisConnection.open(url)
+    let store = new RedisDashboardStore(redis, "qd-fail-" + str(Process.pid()) + ":")
+    // (a key of the wrong type: Redis refuses the command, on a connection that still works)
+    redis.command("SET", [store.prefix + "queues", "text"])
+    let refused = new AtomicInt(0)
+    let calls = new AtomicInt(0)
+    let t = Thread.spawn(fn() {
+        for (i in 0..2) { try { store.queues() } catch (e: Exception) { refused.increment() } }
+        redis.command("DEL", [store.prefix + "queues"])
+        store.monitor("x")
+        calls.set(store.monitoredTags().size())
+    })
+    let until = Time.monotonicMs() + 5000
+    while (calls.get() == 0 && Time.monotonicMs() < until) { Time.sleepMs(10) }
+    assertEq(calls.get(), 1)
+    t.join()
+    assertEq(refused.get(), 2)
+    store.clear()
+}
+test "the Redis store after a failure: the next call answers, it does not wait for ever" { RedisServer.with(storeAfterFailure) }
+
+fn sharedStore(url: string) {
     let store = new RedisDashboardStore(RedisConnection.open(url), "qd-test-" + str(Process.pid()) + ":")
     store.clear()
     let d = setup(store)
@@ -150,6 +205,7 @@ test "the Redis store, shared between connections" {
     store.clear()
     assertEq(other.recentJobs(10).size(), 0)
 }
+test "the Redis store, shared between connections" { RedisServer.with(sharedStore) }
 
 test "the page and its JSON API" {
     let d = setup(new MemoryDashboardStore())
