@@ -25,6 +25,7 @@ namespace apogee {
         }
         private fn k(name: string) -> string { return self.prefix + name; }
 
+        // (every use of the connection holds the lock, and lets go of it when Redis fails)
         // ── writing ────────────────────────────────────────────────────────────
         fn record(e: DashboardEvent) {
             let o = Json.object();
@@ -52,11 +53,7 @@ namespace apogee {
             self.lock.lock();
             try {
                 self.run(args);
-                self.lock.unlock();
-            } catch (x: Exception) {
-                self.lock.unlock();
-                throw x;
-            }
+            } finally { self.lock.unlock(); }
         }
         // EVALSHA, loading the script the first time (and again after SCRIPT FLUSH).
         private fn run(args: Array<any>) {
@@ -170,33 +167,37 @@ return 1
 
         fn workerStarted(w: WorkerInfo) {
             self.lock.lock();
-            self.redis.hSet(self.k("workers"), w.name, w.toJson());
-            self.lock.unlock();
+            try {
+                self.redis.hSet(self.k("workers"), w.name, w.toJson());
+            } finally { self.lock.unlock(); }
         }
         fn workerStopped(name: string, at: long) {
             self.lock.lock();
-            let text = self.redis.hGet(self.k("workers"), name);
-            if (text != null) {
-                let w = WorkerInfo.fromJson(name, text);
-                w.stoppedAt = at;
-                self.redis.hSet(self.k("workers"), name, w.toJson());
-            }
-            self.lock.unlock();
+            try {
+                let text = self.redis.hGet(self.k("workers"), name);
+                if (text != null) {
+                    let w = WorkerInfo.fromJson(name, text);
+                    w.stoppedAt = at;
+                    self.redis.hSet(self.k("workers"), name, w.toJson());
+                }
+            } finally { self.lock.unlock(); }
         }
-        fn monitor(tag: string) { self.lock.lock(); self.redis.sAdd(self.k("monitored"), tag); self.lock.unlock(); }
+        fn monitor(tag: string) { self.lock.lock(); try { self.redis.sAdd(self.k("monitored"), tag); } finally { self.lock.unlock(); } }
         fn unmonitor(tag: string) {
             self.lock.lock();
-            self.redis.sRem(self.k("monitored"), [tag] as Array<any>);
-            let ids = self.redis.lRange(self.k("tag:" + tag), 0, -1);
-            if (!ids.isEmpty()) { self.redis.hDel(self.k("tagjobs"), ids); }
-            self.redis.del([self.k("tag:" + tag), self.k("tagset:" + tag)] as Array<string>);
-            self.lock.unlock();
+            try {
+                self.redis.sRem(self.k("monitored"), [tag] as Array<any>);
+                let ids = self.redis.lRange(self.k("tag:" + tag), 0, -1);
+                if (!ids.isEmpty()) { self.redis.hDel(self.k("tagjobs"), ids); }
+                self.redis.del([self.k("tag:" + tag), self.k("tagset:" + tag)] as Array<string>);
+            } finally { self.lock.unlock(); }
         }
         fn clear() {
             self.lock.lock();
-            let ks = self.redis.keys(self.prefix + "*");
-            if (!ks.isEmpty()) { self.redis.del(ks); }
-            self.lock.unlock();
+            try {
+                let ks = self.redis.keys(self.prefix + "*");
+                if (!ks.isEmpty()) { self.redis.del(ks); }
+            } finally { self.lock.unlock(); }
         }
 
         // ── reading ────────────────────────────────────────────────────────────
@@ -213,72 +214,81 @@ return 1
         }
         fn job(id: string) -> JobRecord {
             self.lock.lock();
-            let r = self.redis.pipeline(fn(p: RedisPipeline) {
-                p.command("HGET", [self.k("jobs"), id]);
-                p.command("HGET", [self.k("tagjobs"), id]);
-            });
-            self.lock.unlock();
-            let v = r[0] != null ? r[0] : r[1];
-            return v == null ? null : JobRecord.fromJson(Json.parse(str(v)));
+            try {
+                let r = self.redis.pipeline(fn(p: RedisPipeline) {
+                    p.command("HGET", [self.k("jobs"), id]);
+                    p.command("HGET", [self.k("tagjobs"), id]);
+                });
+                let v = r[0] != null ? r[0] : r[1];
+                return v == null ? null : JobRecord.fromJson(Json.parse(str(v)));
+            } finally { self.lock.unlock(); }
+            return null;
         }
         fn recentJobs(limit: int) -> Array<JobRecord> {
             self.lock.lock();
-            let ids = self.redis.lRange(self.k("recent"), 0, (limit - 1) as long);
-            let out = self.records("jobs", ids);
-            self.lock.unlock();
-            return out;
+            try {
+                let ids = self.redis.lRange(self.k("recent"), 0, (limit - 1) as long);
+                let out = self.records("jobs", ids);
+                return out;
+            } finally { self.lock.unlock(); }
+            return new Array<JobRecord>();
         }
         fn jobsWithTag(tag: string, limit: int) -> Array<JobRecord> {
             self.lock.lock();
-            let monitored = self.redis.command("SISMEMBER", [self.k("monitored"), tag]) == 1;
-            let out = new Array<JobRecord>();
-            if (monitored) {
-                out = self.records("tagjobs", self.redis.lRange(self.k("tag:" + tag), 0, (limit - 1) as long));
-                self.lock.unlock();
+            try {
+                let monitored = self.redis.command("SISMEMBER", [self.k("monitored"), tag]) == 1;
+                let out = new Array<JobRecord>();
+                if (monitored) {
+                    out = self.records("tagjobs", self.redis.lRange(self.k("tag:" + tag), 0, (limit - 1) as long));
+                    return out;
+                }
+                let recent = self.records("jobs", self.redis.lRange(self.k("recent"), 0, (self.keep - 1) as long));
+                for (r in recent) { if (out.size() < limit && r.hasTag(tag)) { out.push(r); } }
                 return out;
-            }
-            let recent = self.records("jobs", self.redis.lRange(self.k("recent"), 0, (self.keep - 1) as long));
-            self.lock.unlock();
-            for (r in recent) { if (out.size() < limit && r.hasTag(tag)) { out.push(r); } }
-            return out;
+            } finally { self.lock.unlock(); }
+            return new Array<JobRecord>();
         }
         fn minutes(sinceMinute: long, untilMinute: long) -> Array<MinuteStat> {
             self.lock.lock();
-            let replies = self.redis.pipeline(fn(p: RedisPipeline) {
-                let m = sinceMinute;
-                while (m <= untilMinute) {
-                    p.command("HMGET", [self.k("minute:" + str(m)), "processed", "failed"]);
-                    m += 1;
+            try {
+                let replies = self.redis.pipeline(fn(p: RedisPipeline) {
+                    let m = sinceMinute;
+                    while (m <= untilMinute) {
+                        p.command("HMGET", [self.k("minute:" + str(m)), "processed", "failed"]);
+                        m += 1;
+                    }
+                });
+                let out = new Array<MinuteStat>();
+                for (i, r in replies) {
+                    let s = new MinuteStat(sinceMinute + i as long);
+                    let pair = r as Array<any>;
+                    s.processed = pair[0] == null ? 0 : Integer.parseOr(str(pair[0]), 0);
+                    s.failed = pair[1] == null ? 0 : Integer.parseOr(str(pair[1]), 0);
+                    out.push(s);
                 }
-            });
-            self.lock.unlock();
-            let out = new Array<MinuteStat>();
-            for (i, r in replies) {
-                let s = new MinuteStat(sinceMinute + i as long);
-                let pair = r as Array<any>;
-                s.processed = pair[0] == null ? 0 : Integer.parseOr(str(pair[0]), 0);
-                s.failed = pair[1] == null ? 0 : Integer.parseOr(str(pair[1]), 0);
-                out.push(s);
-            }
-            return out;
+                return out;
+            } finally { self.lock.unlock(); }
+            return new Array<MinuteStat>();
         }
         // Every hash named by the members of set `set`: member -> fields.
         private fn hashes(set: string, hashPrefix: string) -> Array<Pair<string, HashMap<string, string>>> {
             self.lock.lock();
-            let names = self.redis.sMembers(self.k(set));
-            let replies = self.redis.pipeline(fn(p: RedisPipeline) {
-                for (n in names) { p.command("HGETALL", [self.k(hashPrefix + n)]); }
-            });
-            self.lock.unlock();
-            let out = new Array<Pair<string, HashMap<string, string>>>();
-            for (i, n in names) {
-                let flat = replies[i] as Array<any>;
-                let m = new HashMap<string, string>();
-                let j = 0;
-                while (j + 1 < flat.size()) { m.put(str(flat[j]), str(flat[j + 1])); j += 2; }
-                out.push((n, m));
-            }
-            return out;
+            try {
+                let names = self.redis.sMembers(self.k(set));
+                let replies = self.redis.pipeline(fn(p: RedisPipeline) {
+                    for (n in names) { p.command("HGETALL", [self.k(hashPrefix + n)]); }
+                });
+                let out = new Array<Pair<string, HashMap<string, string>>>();
+                for (i, n in names) {
+                    let flat = replies[i] as Array<any>;
+                    let m = new HashMap<string, string>();
+                    let j = 0;
+                    while (j + 1 < flat.size()) { m.put(str(flat[j]), str(flat[j + 1])); j += 2; }
+                    out.push((n, m));
+                }
+                return out;
+            } finally { self.lock.unlock(); }
+            return new Array<Pair<string, HashMap<string, string>>>();
         }
         fn jobMetrics() -> Array<JobMetric> {
             let out = new Array<JobMetric>();
@@ -310,32 +320,40 @@ return 1
         }
         fn workers() -> Array<WorkerInfo> {
             self.lock.lock();
-            let all = self.redis.hGetAll(self.k("workers"));
-            self.lock.unlock();
-            let out = new Array<WorkerInfo>();
-            for ((name, text) in all) { out.push(WorkerInfo.fromJson(name, text)); }
-            out.sortBy(fn(a: WorkerInfo, b: WorkerInfo) => Str.compare(a.name, b.name));
-            return out;
+            try {
+                let all = self.redis.hGetAll(self.k("workers"));
+                let out = new Array<WorkerInfo>();
+                for ((name, text) in all) { out.push(WorkerInfo.fromJson(name, text)); }
+                out.sortBy(fn(a: WorkerInfo, b: WorkerInfo) => Str.compare(a.name, b.name));
+                return out;
+            } finally { self.lock.unlock(); }
+            return new Array<WorkerInfo>();
         }
         fn queues() -> Array<string> {
             self.lock.lock();
-            let out = self.redis.sMembers(self.k("queues"));
-            self.lock.unlock();
-            out.sortBy(fn(a, b) => Str.compare(a, b));
-            return out;
+            try {
+                let out = self.redis.sMembers(self.k("queues"));
+                out.sortBy(fn(a, b) => Str.compare(a, b));
+                return out;
+            } finally { self.lock.unlock(); }
+            return new Array<string>();
         }
         fn batchIds(limit: int) -> Array<string> {
             self.lock.lock();
-            let out = self.redis.lRange(self.k("batches"), 0, (limit - 1) as long);
-            self.lock.unlock();
-            return out;
+            try {
+                let out = self.redis.lRange(self.k("batches"), 0, (limit - 1) as long);
+                return out;
+            } finally { self.lock.unlock(); }
+            return new Array<string>();
         }
         fn monitoredTags() -> Array<string> {
             self.lock.lock();
-            let out = self.redis.sMembers(self.k("monitored"));
-            self.lock.unlock();
-            out.sortBy(fn(a, b) => Str.compare(a, b));
-            return out;
+            try {
+                let out = self.redis.sMembers(self.k("monitored"));
+                out.sortBy(fn(a, b) => Str.compare(a, b));
+                return out;
+            } finally { self.lock.unlock(); }
+            return new Array<string>();
         }
     }
 }

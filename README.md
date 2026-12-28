@@ -123,4 +123,4 @@ grav test tests/package.grav
 They run jobs through a real worker and check that the memory, Redis and
 database (SQLite) stores record the same; they drive the pages with
 [apogee-testing](https://github.com/venomous-maker/apogee-testing). The Redis
-store's test needs a server (`REDIS_URL`, default `redis://127.0.0.1:6379/9`).
+store's tests start a `redis-server` of their own, or use the one `REDIS_URL` names.
