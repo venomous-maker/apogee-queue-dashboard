@@ -6,6 +6,8 @@ compiler versions it builds with.
 
 ## Unreleased
 
+## 0.4.0 (2026-12-29)
+
 - Needs grav 1.24.0 or later, and the new releases of the packages it depends on.
 
 - **Fixed: one failed Redis command stopped the Redis store for good.** The
