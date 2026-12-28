@@ -6,6 +6,13 @@ compiler versions it builds with.
 
 ## Unreleased
 
+- **Fixed: one failed Redis command stopped the Redis store for good.** The
+  store's lock was not released when Redis answered with an error or the
+  connection broke, so the next job event waited for ever, and with it the worker
+  that ran the job.
+- The Redis tests start their own `redis-server`. Without `REDIS_URL` they used
+  database 9 of whatever ran on port 6379.
+
 ## 0.3.4 (2026-12-15)
 
 - Dependencies moved to their new releases: apogee-package 0.1.4.
