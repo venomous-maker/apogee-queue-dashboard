@@ -6,6 +6,8 @@ compiler versions it builds with.
 
 ## Unreleased
 
+## 0.4.2 (2026-12-29)
+
 - Uses the release of apogee-package made for grav 1.25.0 (it pinned the one before).
 
 ## 0.4.1 (2026-12-29)
